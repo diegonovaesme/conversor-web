@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ConverteLeve — Conversor e Otimizador Local</title>
-  <!-- Habilita SharedArrayBuffer (FFmpeg.wasm) no GitHub Pages -->
   <!-- JSZip 3.10.2 (criação de EPUB) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.2/jszip.min.js"></script>
   <!-- pdf-lib 1.17.1 (otimização e montagem de PDF) -->
@@ -114,7 +113,7 @@
 
     .tabs {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(5, 1fr);
       gap: 8px;
       padding: 6px;
       background: rgba(15, 23, 42, 0.72);
@@ -372,6 +371,18 @@
       color: var(--muted);
     }
 
+    footer a {
+      color: #93c5fd;
+      text-decoration: none;
+      font-weight: 500;
+      transition: color 0.2s;
+    }
+
+    footer a:hover {
+      color: #bfdbfe;
+      text-decoration: underline;
+    }
+
     @media (max-width: 620px) {
       .container { padding: 20px; }
       .tabs { grid-template-columns: repeat(2, 1fr); }
@@ -403,6 +414,7 @@
       <button class="tab active" data-tab="pdf">📚 PDF → EPUB</button>
       <button class="tab" data-tab="compress">🗜️ Reduzir PDF</button>
       <button class="tab" data-tab="img">🖼️ Imagem</button>
+      <button class="tab" data-tab="img2pdf">📄 Img → PDF</button>
       <button class="tab" data-tab="media">🎵 Vídeo → MP3</button>
     </nav>
 
@@ -517,7 +529,54 @@
       <button class="convert-btn" id="btnImgConvert">Converter Imagem</button>
     </section>
 
-    <!-- 4) Vídeo/Áudio para MP3 -->
+    <!-- 4) Imagens para PDF -->
+    <section id="panel-img2pdf" class="panel">
+      <div class="drop-area" data-input="img2pdfInput">
+        <div class="drop-icon">📄</div>
+        <div class="drop-title">Arraste uma ou várias imagens aqui ou clique para selecionar</div>
+        <div class="drop-hint">PNG, JPG, WebP, BMP — cada imagem vira uma página do PDF</div>
+        <div class="file-pill" id="img2pdfFileName"></div>
+        <input type="file" id="img2pdfInput" accept="image/*" multiple />
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="pdfPageSize">Tamanho da página</label>
+          <select id="pdfPageSize">
+            <option value="fit" selected>Ajustar à imagem (sem bordas)</option>
+            <option value="a4">A4 (210 × 297 mm)</option>
+            <option value="letter">Carta (216 × 279 mm)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="pdfOrientation">Orientação (A4 / Carta)</label>
+          <select id="pdfOrientation">
+            <option value="auto" selected>Automática por imagem</option>
+            <option value="portrait">Retrato (em pé)</option>
+            <option value="landscape">Paisagem (deitado)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="pdfMargin">Margem</label>
+          <select id="pdfMargin">
+            <option value="0" selected>Sem margem</option>
+            <option value="28">Pequena (~10 mm)</option>
+            <option value="56">Média (~20 mm)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="pdfOutName">Nome do arquivo PDF (opcional)</label>
+          <input type="text" id="pdfOutName" placeholder="Ex.: documentos" />
+        </div>
+      </div>
+
+      <button class="convert-btn" id="btnImgToPdf">Gerar PDF</button>
+    </section>
+
+    <!-- 5) Vídeo/Áudio para MP3 -->
     <section id="panel-media" class="panel">
       <div class="drop-area" data-input="mediaInput">
         <div class="drop-icon">🎵</div>
@@ -541,7 +600,10 @@
 
     <div id="status" class="status" role="status" aria-live="polite"></div>
 
-    <footer>ConverteLeve · Seus arquivos nunca saem do seu dispositivo.</footer>
+    <footer>
+      ConverteLeve · Seus arquivos nunca saem do seu dispositivo. · Desenvolvido por
+      <a href="https://diegonovaes.me" target="_blank" rel="noopener noreferrer">diegonovaes.me</a>
+    </footer>
   </div>
 
   <script type="module" src="app.js"></script>
