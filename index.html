@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Conversor Leve Local</title>
+  <!-- Necessário para habilitar SharedArrayBuffer (FFmpeg.wasm) no GitHub Pages -->
+  <script src="coi-serviceworker.js"></script>
+  <!-- JSZip 3.10.2 (criação de EPUB) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.2/jszip.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --border: #334155;
+      --success: #22c55e;
+      --error: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 20px;
+    }
+    .container {
+      width: 100%;
+      max-width: 640px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.35);
+    }
+    h1 { margin: 0 0 6px; font-size: 1.6rem; }
+    p.subtitle { margin: 0 0 20px; color: var(--muted); font-size: 0.95rem; }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+    .tab {
+      flex: 1;
+      padding: 10px;
+      background: #0f172a;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      transition: 0.2s;
+    }
+    .tab.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .drop-area {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 28px 16px;
+      text-align: center;
+      margin-bottom: 16px;
+      background: rgba(15, 23, 42, 0.5);
+    }
+    input[type="file"] { margin-top: 10px; color: var(--muted); max-width: 100%; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin: 12px 0 4px; }
+    input[type="text"], select {
+      width: 100%;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+    }
+    button.convert-btn {
+      width: 100%;
+      margin-top: 18px;
+      padding: 12px;
+      border: none;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    button.convert-btn:hover { background: var(--accent-hover); }
+    button.convert-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .status {
+      margin-top: 16px;
+      font-size: 0.9rem;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      display: none;
+      word-break: break-word;
+    }
+    .status.show { display: block; }
+    .status.ok { border-color: var(--success); color: var(--success); }
+    .status.err { border-color: var(--error); color: var(--error); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Conversor Leve Local</h1>
+    <p class="subtitle">Processamento 100% no navegador — seus arquivos não são enviados para nenhum servidor.</p>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="pdf">PDF → EPUB</button>
+      <button class="tab" data-tab="img">Imagem</button>
+      <button class="tab" data-tab="media">Vídeo → MP3</button>
+    </div>
+
+    <!-- PDF para EPUB -->
+    <div id="panel-pdf" class="panel active">
+      <div class="drop-area">
+        <div>Selecione um arquivo PDF com texto selecionável</div>
+        <input type="file" id="pdfInput" accept="application/pdf" />
+      </div>
+      <label for="epubTitle">Título do livro (opcional)</label>
+      <input type="text" id="epubTitle" placeholder="Ex.: Meu Livro" />
+      <label for="epubAuthor">Autor (opcional)</label>
+      <input type="text" id="epubAuthor" placeholder="Ex.: Autor Desconhecido" />
+      <button class="convert-btn" id="btnPdfToEpub">Converter para EPUB</button>
+    </div>
+
+    <!-- Conversor de Imagem -->
+    <div id="panel-img" class="panel">
+      <div class="drop-area">
+        <div>Selecione uma imagem (PNG, JPG, WebP, BMP)</div>
+        <input type="file" id="imgInput" accept="image/*" />
+      </div>
+      <label for="imgFormat">Formato de saída</label>
+      <select id="imgFormat">
+        <option value="image/webp">WebP (mais leve)</option>
+        <option value="image/png">PNG (sem perdas)</option>
+        <option value="image/jpeg">JPEG</option>
+      </select>
+      <label for="imgQuality">Qualidade (0.1 a 1.0 — apenas WebP/JPEG)</label>
+      <input type="text" id="imgQuality" value="0.85" />
+      <button class="convert-btn" id="btnImgConvert">Converter Imagem</button>
+    </div>
+
+    <!-- Vídeo/Áudio para MP3 -->
+    <div id="panel-media" class="panel">
+      <div class="drop-area">
+        <div>Selecione um vídeo ou áudio (MP4, WebM, MOV, WAV, etc.)</div>
+        <input type="file" id="mediaInput" accept="video/*,audio/*" />
+      </div>
+      <label for="mp3Bitrate">Qualidade do MP3</label>
+      <select id="mp3Bitrate">
+        <option value="128k">128 kbps (leve)</option>
+        <option value="192k" selected>192 kbps (equilibrado)</option>
+        <option value="320k">320 kbps (alta qualidade)</option>
+      </select>
+      <button class="convert-btn" id="btnMediaToMp3">Extrair / Converter para MP3</button>
+    </div>
+
+    <div id="status" class="status"></div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
