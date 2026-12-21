@@ -49,20 +49,25 @@ document.querySelectorAll(".tab").forEach((btn) => {
   });
 });
 
-// Feedback visual de Drag & Drop e arquivo selecionado
+// Feedback visual de Drag & Drop e arquivos selecionados
 const filePillMap = {
   pdfInput: "pdfFileName",
   compressInput: "compressFileName",
   imgInput: "imgFileName",
+  img2pdfInput: "img2pdfFileName",
   mediaInput: "mediaFileName",
 };
 
 function updateFilePill(inputEl) {
   const pill = document.getElementById(filePillMap[inputEl.id]);
   if (!pill) return;
-  const file = inputEl.files[0];
-  if (file) {
-    pill.textContent = `${file.name} (${formatBytes(file.size)})`;
+  const files = inputEl.files;
+  if (files && files.length === 1) {
+    pill.textContent = `${files[0].name} (${formatBytes(files[0].size)})`;
+    pill.classList.add("show");
+  } else if (files && files.length > 1) {
+    const total = Array.from(files).reduce((sum, f) => sum + f.size, 0);
+    pill.textContent = `${files.length} arquivos selecionados (${formatBytes(total)})`;
     pill.classList.add("show");
   } else {
     pill.textContent = "";
@@ -486,7 +491,6 @@ document.getElementById("btnCompressPdf").addEventListener("click", async () => 
       const srcDoc = await PDFLib.PDFDocument.load(originalBytes, { ignoreEncryption: false });
       const newDoc = await PDFLib.PDFDocument.create();
 
-      // Copiar páginas descarta objetos órfãos e revisões incrementais antigas
       const pageIndices = srcDoc.getPageIndices();
       const copiedPages = await newDoc.copyPages(srcDoc, pageIndices);
       copiedPages.forEach((p) => newDoc.addPage(p));
@@ -619,7 +623,105 @@ document.getElementById("btnImgConvert").addEventListener("click", async () => {
 });
 
 // ======================================================
-// 4) Vídeo/Áudio -> MP3 (FFmpeg.wasm sob demanda)
+// 4) Imagem(ns) -> PDF (via pdf-lib, sem dependências extras)
+// ======================================================
+async function loadImageAsPdfEmbed(pdfDoc, file) {
+  const type = file.type;
+  if (type === "image/png") {
+    return await pdfDoc.embedPng(await file.arrayBuffer());
+  }
+  if (type === "image/jpeg") {
+    return await pdfDoc.embedJpg(await file.arrayBuffer());
+  }
+
+  const img = new Image();
+  const url = URL.createObjectURL(file);
+  try {
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error(`Não foi possível ler a imagem "${file.name}".`));
+      img.src = url;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    return await pdfDoc.embedJpg(await blob.arrayBuffer());
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+document.getElementById("btnImgToPdf").addEventListener("click", async () => {
+  const files = Array.from(document.getElementById("img2pdfInput").files || []);
+  if (!files.length) return setStatus("Selecione pelo menos uma imagem.", "err");
+
+  const pageSize = document.getElementById("pdfPageSize").value;
+  const orientation = document.getElementById("pdfOrientation").value;
+  const margin = parseFloat(document.getElementById("pdfMargin").value) || 0;
+  const rawName = document.getElementById("pdfOutName").value.trim();
+  const btn = document.getElementById("btnImgToPdf");
+
+  try {
+    btn.disabled = true;
+    const pdfDoc = await PDFLib.PDFDocument.create();
+
+    const sizesPt = {
+      a4: [595.28, 841.89],
+      letter: [612, 792],
+    };
+
+    for (let i = 0; i < files.length; i++) {
+      setStatus(`Adicionando imagem ${i + 1} de ${files.length}...`);
+      const embedded = await loadImageAsPdfEmbed(pdfDoc, files[i]);
+      const imgW = embedded.width;
+      const imgH = embedded.height;
+
+      if (pageSize === "fit") {
+        const pageW = imgW + margin * 2;
+        const pageH = imgH + margin * 2;
+        const page = pdfDoc.addPage([pageW, pageH]);
+        page.drawImage(embedded, { x: margin, y: margin, width: imgW, height: imgH });
+      } else {
+        let [pageW, pageH] = sizesPt[pageSize];
+        const isImgLandscape = imgW > imgH;
+        if (orientation === "landscape" || (orientation === "auto" && isImgLandscape)) {
+          [pageW, pageH] = [pageH, pageW];
+        }
+
+        const availW = Math.max(1, pageW - margin * 2);
+        const availH = Math.max(1, pageH - margin * 2);
+        const scale = Math.min(availW / imgW, availH / imgH);
+        const drawW = imgW * scale;
+        const drawH = imgH * scale;
+        const x = (pageW - drawW) / 2;
+        const y = (pageH - drawH) / 2;
+
+        const page = pdfDoc.addPage([pageW, pageH]);
+        page.drawImage(embedded, { x, y, width: drawW, height: drawH });
+      }
+    }
+
+    setStatus("Finalizando PDF...");
+    const pdfBytes = await pdfDoc.save({ useObjectStreams: true });
+    const baseName = rawName
+      ? rawName.replace(/\.pdf$/i, "")
+      : files[0].name.replace(/\.[^.]+$/, "");
+    downloadBlob(new Blob([pdfBytes], { type: "application/pdf" }), `${baseName}.pdf`);
+    setStatus(`PDF gerado com ${files.length} página(s)!`, "ok");
+  } catch (err) {
+    setStatus(`Erro ao gerar PDF: ${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ======================================================
+// 5) Vídeo/Áudio -> MP3 (FFmpeg.wasm single-thread)
 // ======================================================
 let ffmpegInstance = null;
 
@@ -632,9 +734,6 @@ document.getElementById("btnMediaToMp3").addEventListener("click", async () => {
 
   try {
     btn.disabled = true;
-    if (!window.crossOriginIsolated) {
-      throw new Error("Aguarde a recarga automática da página (coi-serviceworker) ou abra via HTTPS/localhost.");
-    }
 
     if (!ffmpegInstance) {
       setStatus("Carregando motor FFmpeg.wasm (apenas na primeira vez)...");
