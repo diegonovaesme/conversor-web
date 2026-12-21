@@ -4,10 +4,17 @@ pdfjsLib.GlobalWorkerOptions.workerSrc =
   "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.269/build/pdf.worker.min.mjs";
 
 const statusEl = document.getElementById("status");
+const metricsEl = document.getElementById("compressMetrics");
 
 function setStatus(msg, type = "") {
   statusEl.textContent = msg;
   statusEl.className = "status show" + (type ? ` ${type}` : "");
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function downloadBlob(blob, filename) {
@@ -38,11 +45,75 @@ document.querySelectorAll(".tab").forEach((btn) => {
     btn.classList.add("active");
     document.getElementById(`panel-${btn.dataset.tab}`).classList.add("active");
     statusEl.className = "status";
+    metricsEl.classList.remove("show");
   });
 });
 
-// 1) PDF -> EPUB
+// Feedback visual de Drag & Drop e arquivo selecionado
+const filePillMap = {
+  pdfInput: "pdfFileName",
+  compressInput: "compressFileName",
+  imgInput: "imgFileName",
+  mediaInput: "mediaFileName",
+};
+
+function updateFilePill(inputEl) {
+  const pill = document.getElementById(filePillMap[inputEl.id]);
+  if (!pill) return;
+  const file = inputEl.files[0];
+  if (file) {
+    pill.textContent = `${file.name} (${formatBytes(file.size)})`;
+    pill.classList.add("show");
+  } else {
+    pill.textContent = "";
+    pill.classList.remove("show");
+  }
+}
+
+document.querySelectorAll(".drop-area").forEach((area) => {
+  const input = document.getElementById(area.dataset.input);
+  if (!input) return;
+
+  input.addEventListener("change", () => updateFilePill(input));
+
+  ["dragenter", "dragover"].forEach((ev) => {
+    area.addEventListener(ev, (e) => {
+      e.preventDefault();
+      area.classList.add("dragover");
+    });
+  });
+
+  ["dragleave", "drop"].forEach((ev) => {
+    area.addEventListener(ev, () => area.classList.remove("dragover"));
+  });
+
+  area.addEventListener("drop", (e) => {
+    e.preventDefault();
+    if (e.dataTransfer.files && e.dataTransfer.files.length) {
+      input.files = e.dataTransfer.files;
+      updateFilePill(input);
+    }
+  });
+});
+
+// Texto auxiliar dinâmico do modo de redução de PDF
+document.getElementById("compressMode").addEventListener("change", (e) => {
+  const hint = document.getElementById("compressHint");
+  if (e.target.value === "lossless") {
+    hint.innerHTML =
+      "O modo <strong>Sem perda</strong> reorganiza e comprime os objetos internos do PDF (<em>object streams</em>) mantendo nitidez original, vetores e texto selecionável.";
+  } else if (e.target.value === "balanced") {
+    hint.innerHTML =
+      "Indicado para PDFs escaneados: re-renderiza as páginas em JPEG de boa qualidade (escala 1.5x, qualidade 0.80). <strong>Atenção:</strong> o texto deixa de ser selecionável.";
+  } else {
+    hint.innerHTML =
+      "Compactação máxima para PDFs pesados/escaneados (escala 1.2x, qualidade 0.62). <strong>Atenção:</strong> reduz a nitidez fina e o texto deixa de ser selecionável.";
+  }
+});
+
+// ======================================================
 // 1) PDF -> EPUB (Índice inteligente + layout Kindle / Mobile)
+// ======================================================
 const CHAPTER_REGEX = /^(cap[ií]tulo|parte|se[cç][aã]o|pr[oó]logo|ep[ií]logo|introdu[cç][aã]o|conclus[aã]o|pref[aá]cio|ap[eê]ndice|notas|sum[aá]rio|chapter|part|prologue|epilogue|introduction|conclusion|preface)\b[\s:.\-–—]*.*$/i;
 const NUMBERED_HEADING_REGEX = /^(\d{1,2}|[IVXLC]{1,5})[.\-–—)\s]+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][^\n]{2,70}$/;
 
@@ -51,7 +122,6 @@ function isPageNumberOnly(text) {
 }
 
 function buildSmartLinesFromPage(items) {
-  // Agrupa fragmentos de texto na mesma linha (eixo Y)
   const lines = [];
   for (const item of items) {
     const str = item.str;
@@ -70,7 +140,6 @@ function buildSmartLinesFromPage(items) {
     if (fontSize > line.maxFontSize) line.maxFontSize = fontSize;
   }
 
-  // Ordena de cima para baixo na página e da esquerda para a direita na linha
   lines.sort((a, b) => b.y - a.y);
   return lines
     .map((l) => {
@@ -84,7 +153,6 @@ function buildSmartLinesFromPage(items) {
 function getMedianFontSize(allLines) {
   const sizes = [];
   for (const line of allLines) {
-    // Pondera mais linhas longas (corpo do texto)
     const weight = line.text.length > 40 ? 4 : 1;
     const rounded = Math.round(line.fontSize * 2) / 2;
     for (let i = 0; i < weight; i++) sizes.push(rounded);
@@ -132,7 +200,6 @@ function segmentIntoChapters(pagesLines, medianFont, smartToc) {
 
       if (smartToc && isHeadingLine(line, medianFont)) {
         flushParagraph();
-        // Evita criar capítulo duplicado seguido quando o título quebra em 2 linhas
         if (current && current.blocks.length === 0 && current.title.length + line.text.length <= 100 && gap <= line.fontSize * 1.8) {
           current.title = `${current.title} — ${line.text}`;
         } else {
@@ -143,7 +210,6 @@ function segmentIntoChapters(pagesLines, medianFont, smartToc) {
         continue;
       }
 
-      // Quebra de parágrafo por espaçamento vertical maior ou frase encerrada
       const endsSentence = /[.!?:”"»)]$/.test(paragraphBuf[paragraphBuf.length - 1] || "");
       if (paragraphBuf.length && (gap > medianFont * 1.55 || (gap > medianFont * 1.25 && endsSentence))) {
         flushParagraph();
@@ -151,18 +217,15 @@ function segmentIntoChapters(pagesLines, medianFont, smartToc) {
       paragraphBuf.push(line.text);
       prevY = line.y;
     }
-    // Se a última linha da página terminou frase, fecha o parágrafo na virada
     if (paragraphBuf.length && /[.!?:”"»)]$/.test(paragraphBuf[paragraphBuf.length - 1])) {
       flushParagraph();
     }
   }
   flushParagraph();
 
-  // Remove capítulos completamente vazios
   const cleaned = chapters.filter((c) => c.blocks.length > 0);
   if (!cleaned.length) return [];
 
-  // Fallback se o PDF tiver muitos falsos positivos de título (> 150 capítulos)
   if (cleaned.length > 150) {
     const merged = [];
     const chunkSize = Math.ceil(cleaned.length / 20);
@@ -181,8 +244,7 @@ function segmentIntoChapters(pagesLines, medianFont, smartToc) {
 
 function getEpubCss(profile) {
   const isMobile = profile === "mobile";
-  return `/* Layout otimizado para Kindle e dispositivos móveis */
-body {
+  return `body {
   margin: ${isMobile ? "1.2em 1.1em" : "0.4em 0.6em"};
   line-height: ${isMobile ? "1.65" : "1.45"};
   text-align: ${isMobile ? "left" : "justify"};
@@ -190,18 +252,13 @@ body {
   -webkit-hyphens: auto;
   word-wrap: break-word;
 }
-
 p {
   margin: ${isMobile ? "0 0 0.85em 0" : "0 0 0.25em 0"};
   text-indent: ${isMobile ? "0" : "1.25em"};
   orphans: 2;
   widows: 2;
 }
-
-p.first {
-  text-indent: 0;
-}
-
+p.first { text-indent: 0; }
 h1.chapter-title {
   font-size: 1.45em;
   line-height: 1.25;
@@ -212,41 +269,12 @@ h1.chapter-title {
   page-break-after: avoid;
   break-after: avoid;
 }
-
-.title-page {
-  text-align: center;
-  margin-top: 25%;
-}
-
-.title-page h1 {
-  font-size: 1.9em;
-  line-height: 1.2;
-  margin-bottom: 0.6em;
-}
-
-.title-page .author {
-  font-size: 1.15em;
-  font-style: italic;
-  margin-top: 1em;
-}
-
-nav#toc ol {
-  list-style-type: none;
-  padding-left: 0;
-  margin: 1em 0;
-}
-
-nav#toc li {
-  margin: 0.55em 0;
-  border-bottom: 1px dotted #999;
-  padding-bottom: 0.2em;
-}
-
-nav#toc a {
-  text-decoration: none;
-  color: inherit;
-}
-`;
+.title-page { text-align: center; margin-top: 25%; }
+.title-page h1 { font-size: 1.9em; line-height: 1.2; margin-bottom: 0.6em; }
+.title-page .author { font-size: 1.15em; font-style: italic; margin-top: 1em; }
+nav#toc ol { list-style-type: none; padding-left: 0; margin: 1em 0; }
+nav#toc li { margin: 0.55em 0; border-bottom: 1px dotted #999; padding-bottom: 0.2em; }
+nav#toc a { text-decoration: none; color: inherit; }`;
 }
 
 document.getElementById("btnPdfToEpub").addEventListener("click", async () => {
@@ -304,8 +332,6 @@ document.getElementById("btnPdfToEpub").addEventListener("click", async () => {
 
     const oebps = zip.folder("OEBPS");
     oebps.file("style.css", getEpubCss(layoutProfile));
-
-    // Página de rosto
     oebps.file(
       "titlepage.xhtml",
       `<?xml version="1.0" encoding="UTF-8"?>
@@ -332,10 +358,7 @@ document.getElementById("btnPdfToEpub").addEventListener("click", async () => {
       `<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>`,
       `<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>`,
     ];
-    const spineItems = [
-      `<itemref idref="titlepage"/>`,
-      `<itemref idref="nav"/>`,
-    ];
+    const spineItems = [`<itemref idref="titlepage"/>`, `<itemref idref="nav"/>`];
     const navLiItems = [];
     const ncxPoints = [];
 
@@ -374,7 +397,6 @@ document.getElementById("btnPdfToEpub").addEventListener("click", async () => {
     </navPoint>`);
     });
 
-    // Índice EPUB 3 (nav.xhtml) - também exibido como Sumário visual no livro
     oebps.file(
       "nav.xhtml",
       `<?xml version="1.0" encoding="UTF-8"?>
@@ -400,7 +422,6 @@ ${navLiItems.join("\n")}
     const uid = `urn:uuid:${crypto.randomUUID()}`;
     const modifiedIso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 
-    // Índice EPUB 2 (fallback para leitores antigos)
     oebps.file(
       "toc.ncx",
       `<?xml version="1.0" encoding="UTF-8"?>
@@ -412,7 +433,6 @@ ${navLiItems.join("\n")}
 </ncx>`
     );
 
-    // Manifesto OPF 3.0
     oebps.file(
       "content.opf",
       `<?xml version="1.0" encoding="UTF-8"?>
@@ -442,7 +462,129 @@ ${navLiItems.join("\n")}
     btn.disabled = false;
   }
 });
-// 2) Conversor de Imagem (nativo via Canvas)
+
+// ======================================================
+// 2) Reduzir tamanho de PDF (Sem perda / Escaneados)
+// ======================================================
+document.getElementById("btnCompressPdf").addEventListener("click", async () => {
+  const file = document.getElementById("compressInput").files[0];
+  if (!file) return setStatus("Selecione um arquivo PDF primeiro.", "err");
+
+  const mode = document.getElementById("compressMode").value;
+  const stripMeta = document.getElementById("stripMeta").checked;
+  const btn = document.getElementById("btnCompressPdf");
+  metricsEl.classList.remove("show");
+
+  try {
+    btn.disabled = true;
+    const originalBytes = await file.arrayBuffer();
+    const originalSize = originalBytes.byteLength;
+    let outBytes;
+
+    if (mode === "lossless") {
+      setStatus("Reempacotando estrutura do PDF sem perda de qualidade...");
+      const srcDoc = await PDFLib.PDFDocument.load(originalBytes, { ignoreEncryption: false });
+      const newDoc = await PDFLib.PDFDocument.create();
+
+      // Copiar páginas descarta objetos órfãos e revisões incrementais antigas
+      const pageIndices = srcDoc.getPageIndices();
+      const copiedPages = await newDoc.copyPages(srcDoc, pageIndices);
+      copiedPages.forEach((p) => newDoc.addPage(p));
+
+      if (!stripMeta) {
+        const t = srcDoc.getTitle();
+        const a = srcDoc.getAuthor();
+        const s = srcDoc.getSubject();
+        const k = srcDoc.getKeywords();
+        if (t) newDoc.setTitle(t);
+        if (a) newDoc.setAuthor(a);
+        if (s) newDoc.setSubject(s);
+        if (k) newDoc.setKeywords([k]);
+      } else {
+        newDoc.setTitle("");
+        newDoc.setAuthor("");
+        newDoc.setSubject("");
+        newDoc.setKeywords([]);
+        newDoc.setProducer("");
+        newDoc.setCreator("");
+      }
+
+      outBytes = await newDoc.save({ useObjectStreams: true, addDefaultPage: false });
+    } else {
+      const scale = mode === "balanced" ? 1.5 : 1.2;
+      const jpegQuality = mode === "balanced" ? 0.8 : 0.62;
+
+      setStatus("Carregando páginas para otimização de imagens...");
+      const pdf = await pdfjsLib.getDocument({ data: originalBytes }).promise;
+      const outDoc = await PDFLib.PDFDocument.create();
+
+      for (let i = 1; i <= pdf.numPages; i++) {
+        setStatus(`Otimizando página ${i} de ${pdf.numPages}...`);
+        const page = await pdf.getPage(i);
+        const origViewport = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale });
+
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        const imgBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", jpegQuality));
+        const imgBytes = await imgBlob.arrayBuffer();
+        const jpg = await outDoc.embedJpg(imgBytes);
+
+        const newPage = outDoc.addPage([origViewport.width, origViewport.height]);
+        newPage.drawImage(jpg, {
+          x: 0,
+          y: 0,
+          width: origViewport.width,
+          height: origViewport.height,
+        });
+      }
+
+      if (stripMeta) {
+        outDoc.setProducer("");
+        outDoc.setCreator("");
+      }
+
+      outBytes = await outDoc.save({ useObjectStreams: true });
+    }
+
+    const finalSize = outBytes.byteLength;
+    const savedBytes = originalSize - finalSize;
+    const savedPct = ((savedBytes / originalSize) * 100).toFixed(1);
+
+    document.getElementById("metricBefore").textContent = formatBytes(originalSize);
+    document.getElementById("metricAfter").textContent = formatBytes(finalSize);
+    document.getElementById("metricSaved").textContent =
+      savedBytes > 0 ? `-${savedPct}% (${formatBytes(savedBytes)})` : "0% (já otimizado)";
+    metricsEl.classList.add("show");
+
+    if (finalSize >= originalSize) {
+      setStatus(
+        "Este PDF já está otimizado no modo atual e não diminuiu de tamanho. Nenhum download foi feito para evitar aumentar o arquivo.",
+        "warn"
+      );
+      return;
+    }
+
+    const baseName = file.name.replace(/\.pdf$/i, "");
+    const blob = new Blob([outBytes], { type: "application/pdf" });
+    downloadBlob(blob, `${baseName}-otimizado.pdf`);
+    setStatus(`PDF reduzido com sucesso! Economia de ${savedPct}%.`, "ok");
+  } catch (err) {
+    setStatus(`Erro ao otimizar PDF: ${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ======================================================
+// 3) Conversor de Imagem (nativo via Canvas)
+// ======================================================
 document.getElementById("btnImgConvert").addEventListener("click", async () => {
   const file = document.getElementById("imgInput").files[0];
   if (!file) return setStatus("Selecione uma imagem primeiro.", "err");
@@ -476,7 +618,9 @@ document.getElementById("btnImgConvert").addEventListener("click", async () => {
   }
 });
 
-// 3) Vídeo/Áudio -> MP3 (FFmpeg.wasm sob demanda)
+// ======================================================
+// 4) Vídeo/Áudio -> MP3 (FFmpeg.wasm sob demanda)
+// ======================================================
 let ffmpegInstance = null;
 
 document.getElementById("btnMediaToMp3").addEventListener("click", async () => {
