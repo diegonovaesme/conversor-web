@@ -575,18 +575,31 @@ document.getElementById("btnCompressPdf").addEventListener("click", async () => 
 });
 
 // ======================================================
-// 3) Unir PDFs (com reordenação)
+// 3) Unir PDFs (corrigido e com diagnóstico por arquivo)
 // ======================================================
 const mergeInput = document.getElementById("mergeInput");
 const mergeListEl = document.getElementById("mergeList");
+const mergeFilePill = document.getElementById("mergeFileName");
 let mergeFiles = [];
 
 function renderMergeList() {
   mergeListEl.innerHTML = "";
+
   if (!mergeFiles.length) {
     mergeListEl.classList.remove("show");
+    if (mergeFilePill) {
+      mergeFilePill.textContent = "";
+      mergeFilePill.classList.remove("show");
+    }
     return;
   }
+
+  const totalSize = mergeFiles.reduce((sum, f) => sum + f.size, 0);
+  if (mergeFilePill) {
+    mergeFilePill.textContent = `${mergeFiles.length} PDF(s) na fila (${formatBytes(totalSize)})`;
+    mergeFilePill.classList.add("show");
+  }
+
   mergeListEl.classList.add("show");
   mergeFiles.forEach((file, idx) => {
     const row = document.createElement("div");
@@ -606,8 +619,14 @@ function renderMergeList() {
 mergeInput.addEventListener("change", () => {
   const incoming = Array.from(mergeInput.files || []);
   if (incoming.length) {
-    mergeFiles = mergeFiles.concat(incoming);
+    incoming.forEach((file) => {
+      if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+        mergeFiles.push(file);
+      }
+    });
     renderMergeList();
+    // Permite selecionar o mesmo arquivo novamente se precisar
+    mergeInput.value = "";
   }
 });
 
@@ -627,9 +646,13 @@ mergeListEl.addEventListener("click", (e) => {
 });
 
 document.getElementById("btnMergePdf").addEventListener("click", async () => {
+  if (typeof PDFLib === "undefined") {
+    return setStatus("Erro: a biblioteca pdf-lib não carregou. Recarregue a página.", "err");
+  }
   if (mergeFiles.length < 2) {
     return setStatus("Selecione pelo menos 2 arquivos PDF para unir.", "err");
   }
+
   const rawName = document.getElementById("mergeOutName").value.trim();
   const btn = document.getElementById("btnMergePdf");
 
@@ -638,10 +661,16 @@ document.getElementById("btnMergePdf").addEventListener("click", async () => {
     const mergedDoc = await PDFLib.PDFDocument.create();
 
     for (let i = 0; i < mergeFiles.length; i++) {
-      setStatus(`Adicionando PDF ${i + 1} de ${mergeFiles.length}: ${mergeFiles[i].name}...`);
-      const src = await PDFLib.PDFDocument.load(await mergeFiles[i].arrayBuffer(), { ignoreEncryption: false });
-      const copied = await mergedDoc.copyPages(src, src.getPageIndices());
-      copied.forEach((p) => mergedDoc.addPage(p));
+      const currentFile = mergeFiles[i];
+      setStatus(`Adicionando PDF ${i + 1} de ${mergeFiles.length}: ${currentFile.name}...`);
+      try {
+        const bytes = await currentFile.arrayBuffer();
+        const src = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+        const copied = await mergedDoc.copyPages(src, src.getPageIndices());
+        copied.forEach((p) => mergedDoc.addPage(p));
+      } catch (fileErr) {
+        throw new Error(`Falha ao ler "${currentFile.name}" (${fileErr.message}). Pode estar corrompido ou protegido por senha.`);
+      }
     }
 
     setStatus("Gerando PDF unificado...");
@@ -655,7 +684,6 @@ document.getElementById("btnMergePdf").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
-
 // ======================================================
 // 4) Formatação ABNT (.docx via JSZip + XML)
 // ======================================================
