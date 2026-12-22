@@ -4,9 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ConverteLeve — Conversor e Otimizador Local</title>
-  <!-- JSZip 3.10.2 (criação de EPUB) -->
+  <!-- Bibliotecas externas leves (processamento 100% no navegador) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.2/jszip.min.js"></script>
-  <!-- pdf-lib 1.17.1 (otimização e montagem de PDF) -->
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
   <style>
     :root {
@@ -17,14 +16,10 @@
       --muted: #94a3b8;
       --accent: #3b82f6;
       --accent-2: #8b5cf6;
-      --accent-hover: #2563eb;
       --border: rgba(148, 163, 184, 0.16);
       --border-strong: rgba(59, 130, 246, 0.55);
-      --success: #22c55e;
       --success-bg: rgba(34, 197, 94, 0.12);
-      --warn: #f59e0b;
       --warn-bg: rgba(245, 158, 11, 0.12);
-      --error: #ef4444;
       --error-bg: rgba(239, 68, 68, 0.12);
       --radius: 18px;
     }
@@ -50,7 +45,7 @@
 
     .container {
       width: 100%;
-      max-width: 720px;
+      max-width: 760px;
       background: var(--card);
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
@@ -60,6 +55,7 @@
       box-shadow: 0 28px 60px rgba(0, 0, 0, 0.45);
     }
 
+    /* Cabeçalho */
     .brand {
       display: flex;
       align-items: center;
@@ -107,13 +103,14 @@
       font-size: 0.78rem;
       font-weight: 600;
       color: #86efac;
-      background: rgba(34, 197, 94, 0.12);
+      background: var(--success-bg);
       border: 1px solid rgba(34, 197, 94, 0.28);
     }
 
+    /* Abas */
     .tabs {
       display: grid;
-      grid-template-columns: repeat(5, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       gap: 8px;
       padding: 6px;
       background: rgba(15, 23, 42, 0.72);
@@ -132,7 +129,7 @@
       border-radius: 10px;
       background: transparent;
       color: var(--muted);
-      font-size: 0.86rem;
+      font-size: 0.85rem;
       font-weight: 600;
       cursor: pointer;
       transition: all 0.2s ease;
@@ -149,6 +146,7 @@
       box-shadow: 0 6px 16px rgba(59, 130, 246, 0.28);
     }
 
+    /* Painéis */
     .panel {
       display: none;
       animation: fadeIn 0.2s ease;
@@ -163,15 +161,16 @@
       to { opacity: 1; transform: translateY(0); }
     }
 
+    /* Área de upload / drag-and-drop */
     .drop-area {
       position: relative;
       border: 2px dashed rgba(148, 163, 184, 0.28);
       border-radius: 14px;
-      padding: 28px 18px;
+      padding: 26px 18px;
       text-align: center;
       margin-bottom: 18px;
       background: var(--surface);
-      transition: border-color 0.2s, background 0.2s, transform 0.15s;
+      transition: border-color 0.2s, background 0.2s;
       cursor: pointer;
     }
 
@@ -190,6 +189,7 @@
       color: #93c5fd;
       display: grid;
       place-items: center;
+      font-size: 1.15rem;
     }
 
     .drop-title {
@@ -230,6 +230,7 @@
       cursor: pointer;
     }
 
+    /* Formulários */
     .grid-2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -300,6 +301,7 @@
       line-height: 1.45;
     }
 
+    /* Botão principal */
     .convert-btn {
       width: 100%;
       margin-top: 18px;
@@ -330,6 +332,135 @@
       transform: none;
     }
 
+    .btn-success {
+      background: linear-gradient(135deg, #059669, #10b981);
+      box-shadow: 0 10px 24px rgba(16, 185, 129, 0.25);
+    }
+
+    .btn-row {
+      margin-top: 12px;
+    }
+
+    .btn-row .convert-btn {
+      margin-top: 0;
+    }
+
+    /* Unir PDF — lista reordenável */
+    .merge-list {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      margin: 10px 0 14px;
+    }
+
+    .merge-list.show {
+      display: flex;
+    }
+
+    .merge-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.85rem;
+    }
+
+    .merge-item span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+    }
+
+    .merge-actions {
+      display: flex;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .merge-actions button {
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      cursor: pointer;
+      font-size: 0.78rem;
+    }
+
+    .merge-actions button:hover {
+      border-color: var(--border-strong);
+    }
+
+    /* Marca d'água — editor em Canvas */
+    .wm-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin: 12px 0;
+    }
+
+    .wm-toolbar label {
+      margin: 0;
+    }
+
+    .wm-toolbar input[type="range"] {
+      flex: 1;
+      min-width: 120px;
+      accent-color: var(--accent);
+    }
+
+    .wm-btn-sec {
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.84rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .wm-btn-sec:hover {
+      border-color: var(--border-strong);
+    }
+
+    .wm-stage {
+      display: none;
+      margin-top: 12px;
+      padding: 10px;
+      border-radius: 12px;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      text-align: center;
+      overflow: auto;
+      max-height: 440px;
+    }
+
+    .wm-stage.show {
+      display: block;
+    }
+
+    #wmCanvas {
+      max-width: 100%;
+      height: auto;
+      border-radius: 8px;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    /* Campos condicionais ABNT */
+    .abnt-cover-fields {
+      display: none;
+      margin-top: 10px;
+    }
+
+    /* Status e métricas */
     .status {
       margin-top: 18px;
       padding: 12px 14px;
@@ -364,6 +495,7 @@
     .metric-val { font-size: 1rem; font-weight: 700; margin-top: 2px; }
     .metric-val.saved { color: #86efac; }
 
+    /* Rodapé */
     footer {
       margin-top: 22px;
       text-align: center;
@@ -383,7 +515,7 @@
       text-decoration: underline;
     }
 
-    @media (max-width: 620px) {
+    @media (max-width: 640px) {
       .container { padding: 20px; }
       .tabs { grid-template-columns: repeat(2, 1fr); }
       .grid-2 { grid-template-columns: 1fr; }
@@ -413,8 +545,11 @@
     <nav class="tabs" aria-label="Ferramentas">
       <button class="tab active" data-tab="pdf">📚 PDF → EPUB</button>
       <button class="tab" data-tab="compress">🗜️ Reduzir PDF</button>
+      <button class="tab" data-tab="merge">🔗 Unir PDF</button>
+      <button class="tab" data-tab="abnt">🎓 ABNT (.docx)</button>
       <button class="tab" data-tab="img">🖼️ Imagem</button>
       <button class="tab" data-tab="img2pdf">📄 Img → PDF</button>
+      <button class="tab" data-tab="watermark">✨ Marca d'água</button>
       <button class="tab" data-tab="media">🎵 Vídeo → MP3</button>
     </nav>
 
@@ -455,7 +590,7 @@
       <button class="convert-btn" id="btnPdfToEpub">Converter para EPUB</button>
     </section>
 
-    <!-- 2) Reduzir tamanho de PDF -->
+    <!-- 2) Reduzir PDF -->
     <section id="panel-compress" class="panel">
       <div class="drop-area" data-input="compressInput">
         <div class="drop-icon">🗜️</div>
@@ -501,7 +636,90 @@
       </div>
     </section>
 
-    <!-- 3) Conversor de Imagem -->
+    <!-- 3) Unir PDFs -->
+    <section id="panel-merge" class="panel">
+      <div class="drop-area" data-input="mergeInput">
+        <div class="drop-icon">🔗</div>
+        <div class="drop-title">Arraste dois ou mais PDFs aqui ou clique para selecionar</div>
+        <div class="drop-hint">Você pode reordenar os arquivos antes de unir</div>
+        <div class="file-pill" id="mergeFileName"></div>
+        <input type="file" id="mergeInput" accept="application/pdf" multiple />
+      </div>
+
+      <div id="mergeList" class="merge-list"></div>
+
+      <div class="field">
+        <label for="mergeOutName">Nome do arquivo final (opcional)</label>
+        <input type="text" id="mergeOutName" placeholder="Ex.: documento-completo" />
+      </div>
+
+      <button class="convert-btn" id="btnMergePdf">Unir PDFs</button>
+    </section>
+
+    <!-- 4) Formatação ABNT (.docx) -->
+    <section id="panel-abnt" class="panel">
+      <div class="drop-area" data-input="abntInput">
+        <div class="drop-icon">🎓</div>
+        <div class="drop-title">Arraste seu arquivo Word (.docx) aqui ou clique para selecionar</div>
+        <div class="drop-hint">Aplica margens 3-3-2-2, A4, espaçamento 1,5, justificado e recuo de 1,25 cm</div>
+        <div class="file-pill" id="abntFileName"></div>
+        <input type="file" id="abntInput" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="abntFont">Fonte (padrão ABNT)</label>
+          <select id="abntFont">
+            <option value="Times New Roman" selected>Times New Roman (12 pt)</option>
+            <option value="Arial">Arial (12 pt)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="abntIndent">Recuo de primeira linha</label>
+          <select id="abntIndent">
+            <option value="709" selected>1,25 cm (padrão ABNT)</option>
+            <option value="850">1,5 cm</option>
+            <option value="0">Sem recuo</option>
+          </select>
+        </div>
+      </div>
+
+      <label class="check-row">
+        <input type="checkbox" id="abntAddCover" />
+        <span>Incluir Capa ABNT automática no início do documento</span>
+      </label>
+
+      <div id="abntCoverFields" class="abnt-cover-fields">
+        <div class="grid-2">
+          <div class="field">
+            <label for="abntInst">Instituição</label>
+            <input type="text" id="abntInst" placeholder="Ex.: Universidade de São Paulo" />
+          </div>
+          <div class="field">
+            <label for="abntAuthor">Autor(a)</label>
+            <input type="text" id="abntAuthor" placeholder="Nome completo" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="abntTitle">Título do trabalho</label>
+            <input type="text" id="abntTitle" placeholder="Título principal" />
+          </div>
+          <div class="field">
+            <label for="abntCityYear">Cidade e Ano</label>
+            <input type="text" id="abntCityYear" placeholder="São Paulo — 2026" />
+          </div>
+        </div>
+      </div>
+
+      <div class="info-note">
+        <strong>O que é aplicado (NBR 14724):</strong> papel A4 (21 × 29,7 cm), margens Superior/Esquerda 3 cm e Inferior/Direita 2 cm, texto justificado, espaçamento entre linhas 1,5 e fonte 12 pt uniforme.
+      </div>
+
+      <button class="convert-btn" id="btnFormatAbnt">Formatar nas normas ABNT</button>
+    </section>
+
+    <!-- 5) Conversor de Imagem -->
     <section id="panel-img" class="panel">
       <div class="drop-area" data-input="imgInput">
         <div class="drop-icon">🖼️</div>
@@ -529,7 +747,7 @@
       <button class="convert-btn" id="btnImgConvert">Converter Imagem</button>
     </section>
 
-    <!-- 4) Imagens para PDF -->
+    <!-- 6) Imagens para PDF -->
     <section id="panel-img2pdf" class="panel">
       <div class="drop-area" data-input="img2pdfInput">
         <div class="drop-icon">📄</div>
@@ -576,7 +794,37 @@
       <button class="convert-btn" id="btnImgToPdf">Gerar PDF</button>
     </section>
 
-    <!-- 5) Vídeo/Áudio para MP3 -->
+    <!-- 7) Remover Marca d'água -->
+    <section id="panel-watermark" class="panel">
+      <div class="drop-area" data-input="wmInput">
+        <div class="drop-icon">✨</div>
+        <div class="drop-title">Arraste uma imagem aqui ou clique para selecionar</div>
+        <div class="drop-hint">Pinte sobre a marca d'água, texto ou logo para reconstruir a área</div>
+        <div class="file-pill" id="wmFileName"></div>
+        <input type="file" id="wmInput" accept="image/*" />
+      </div>
+
+      <div class="wm-toolbar">
+        <label for="wmBrushSize">Tamanho do pincel: <strong id="wmBrushVal">24px</strong></label>
+        <input type="range" id="wmBrushSize" min="6" max="80" value="24" />
+        <button type="button" class="wm-btn-sec" id="btnWmUndo">Limpar seleção</button>
+      </div>
+
+      <div class="wm-stage" id="wmStage">
+        <canvas id="wmCanvas"></canvas>
+      </div>
+
+      <div class="info-note">
+        Dica: para melhores resultados, pinte apenas em cima da marca d'água. Funciona melhor em fundos lisos, céus, paredes ou gradientes.
+      </div>
+
+      <div class="grid-2 btn-row">
+        <button class="convert-btn" id="btnWmApply">Remover área marcada</button>
+        <button class="convert-btn btn-success" id="btnWmDownload">Baixar imagem limpa</button>
+      </div>
+    </section>
+
+    <!-- 8) Vídeo/Áudio para MP3 -->
     <section id="panel-media" class="panel">
       <div class="drop-area" data-input="mediaInput">
         <div class="drop-icon">🎵</div>
