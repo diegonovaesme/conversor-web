@@ -3,6 +3,9 @@ import * as pdfjsLib from "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.269/build
 pdfjsLib.GlobalWorkerOptions.workerSrc =
   "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.269/build/pdf.worker.min.mjs";
 
+// ======================================================
+// Utilitários gerais e navegação
+// ======================================================
 const statusEl = document.getElementById("status");
 const metricsEl = document.getElementById("compressMetrics");
 
@@ -53,8 +56,11 @@ document.querySelectorAll(".tab").forEach((btn) => {
 const filePillMap = {
   pdfInput: "pdfFileName",
   compressInput: "compressFileName",
+  mergeInput: "mergeFileName",
+  abntInput: "abntFileName",
   imgInput: "imgFileName",
   img2pdfInput: "img2pdfFileName",
+  wmInput: "wmFileName",
   mediaInput: "mediaFileName",
 };
 
@@ -97,23 +103,9 @@ document.querySelectorAll(".drop-area").forEach((area) => {
     if (e.dataTransfer.files && e.dataTransfer.files.length) {
       input.files = e.dataTransfer.files;
       updateFilePill(input);
+      input.dispatchEvent(new Event("change"));
     }
   });
-});
-
-// Texto auxiliar dinâmico do modo de redução de PDF
-document.getElementById("compressMode").addEventListener("change", (e) => {
-  const hint = document.getElementById("compressHint");
-  if (e.target.value === "lossless") {
-    hint.innerHTML =
-      "O modo <strong>Sem perda</strong> reorganiza e comprime os objetos internos do PDF (<em>object streams</em>) mantendo nitidez original, vetores e texto selecionável.";
-  } else if (e.target.value === "balanced") {
-    hint.innerHTML =
-      "Indicado para PDFs escaneados: re-renderiza as páginas em JPEG de boa qualidade (escala 1.5x, qualidade 0.80). <strong>Atenção:</strong> o texto deixa de ser selecionável.";
-  } else {
-    hint.innerHTML =
-      "Compactação máxima para PDFs pesados/escaneados (escala 1.2x, qualidade 0.62). <strong>Atenção:</strong> reduz a nitidez fina e o texto deixa de ser selecionável.";
-  }
 });
 
 // ======================================================
@@ -169,8 +161,7 @@ function getMedianFontSize(allLines) {
 
 function isHeadingLine(line, medianFont) {
   const t = line.text.trim();
-  if (t.length < 2 || t.length > 120) return false;
-  if (/[,;]$/.test(t)) return false;
+  if (t.length < 2 || t.length > 120 || /[,;]$/.test(t)) return false;
 
   const isRegexChapter = CHAPTER_REGEX.test(t) && t.length <= 90;
   const isNumbered = NUMBERED_HEADING_REGEX.test(t) && line.fontSize >= medianFont * 1.05;
@@ -185,17 +176,16 @@ function segmentIntoChapters(pagesLines, medianFont, smartToc) {
   let paragraphBuf = [];
 
   const flushParagraph = () => {
-    if (paragraphBuf.length) {
-      const text = paragraphBuf.join(" ").replace(/-\s+/g, "").replace(/\s+/g, " ").trim();
-      if (text) {
-        if (!current) {
-          current = { title: "Início", blocks: [] };
-          chapters.push(current);
-        }
-        current.blocks.push({ type: "p", text });
+    if (!paragraphBuf.length) return;
+    const text = paragraphBuf.join(" ").replace(/-\s+/g, "").replace(/\s+/g, " ").trim();
+    if (text) {
+      if (!current) {
+        current = { title: "Início", blocks: [] };
+        chapters.push(current);
       }
-      paragraphBuf = [];
+      current.blocks.push({ type: "p", text });
     }
+    paragraphBuf = [];
   };
 
   for (const pageLines of pagesLines) {
@@ -236,10 +226,7 @@ function segmentIntoChapters(pagesLines, medianFont, smartToc) {
     const chunkSize = Math.ceil(cleaned.length / 20);
     for (let i = 0; i < cleaned.length; i += chunkSize) {
       const slice = cleaned.slice(i, i + chunkSize);
-      merged.push({
-        title: slice[0].title,
-        blocks: slice.flatMap((c) => c.blocks),
-      });
+      merged.push({ title: slice[0].title, blocks: slice.flatMap((c) => c.blocks) });
     }
     return merged;
   }
@@ -469,8 +456,22 @@ ${navLiItems.join("\n")}
 });
 
 // ======================================================
-// 2) Reduzir tamanho de PDF (Sem perda / Escaneados)
+// 2) Reduzir PDF (Sem perda / Escaneados)
 // ======================================================
+document.getElementById("compressMode").addEventListener("change", (e) => {
+  const hint = document.getElementById("compressHint");
+  if (e.target.value === "lossless") {
+    hint.innerHTML =
+      "O modo <strong>Sem perda</strong> reorganiza e comprime os objetos internos do PDF (<em>object streams</em>) mantendo nitidez original, vetores e texto selecionável.";
+  } else if (e.target.value === "balanced") {
+    hint.innerHTML =
+      "Indicado para PDFs escaneados: re-renderiza as páginas em JPEG de boa qualidade (escala 1.5x, qualidade 0.80). <strong>Atenção:</strong> o texto deixa de ser selecionável.";
+  } else {
+    hint.innerHTML =
+      "Compactação máxima para PDFs pesados/escaneados (escala 1.2x, qualidade 0.62). <strong>Atenção:</strong> reduz a nitidez fina e o texto deixa de ser selecionável.";
+  }
+});
+
 document.getElementById("btnCompressPdf").addEventListener("click", async () => {
   const file = document.getElementById("compressInput").files[0];
   if (!file) return setStatus("Selecione um arquivo PDF primeiro.", "err");
@@ -491,19 +492,14 @@ document.getElementById("btnCompressPdf").addEventListener("click", async () => 
       const srcDoc = await PDFLib.PDFDocument.load(originalBytes, { ignoreEncryption: false });
       const newDoc = await PDFLib.PDFDocument.create();
 
-      const pageIndices = srcDoc.getPageIndices();
-      const copiedPages = await newDoc.copyPages(srcDoc, pageIndices);
+      const copiedPages = await newDoc.copyPages(srcDoc, srcDoc.getPageIndices());
       copiedPages.forEach((p) => newDoc.addPage(p));
 
       if (!stripMeta) {
-        const t = srcDoc.getTitle();
-        const a = srcDoc.getAuthor();
-        const s = srcDoc.getSubject();
-        const k = srcDoc.getKeywords();
-        if (t) newDoc.setTitle(t);
-        if (a) newDoc.setAuthor(a);
-        if (s) newDoc.setSubject(s);
-        if (k) newDoc.setKeywords([k]);
+        if (srcDoc.getTitle()) newDoc.setTitle(srcDoc.getTitle());
+        if (srcDoc.getAuthor()) newDoc.setAuthor(srcDoc.getAuthor());
+        if (srcDoc.getSubject()) newDoc.setSubject(srcDoc.getSubject());
+        if (srcDoc.getKeywords()) newDoc.setKeywords([srcDoc.getKeywords()]);
       } else {
         newDoc.setTitle("");
         newDoc.setAuthor("");
@@ -537,23 +533,16 @@ document.getElementById("btnCompressPdf").addEventListener("click", async () => 
 
         await page.render({ canvasContext: ctx, viewport }).promise;
         const imgBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", jpegQuality));
-        const imgBytes = await imgBlob.arrayBuffer();
-        const jpg = await outDoc.embedJpg(imgBytes);
+        const jpg = await outDoc.embedJpg(await imgBlob.arrayBuffer());
 
         const newPage = outDoc.addPage([origViewport.width, origViewport.height]);
-        newPage.drawImage(jpg, {
-          x: 0,
-          y: 0,
-          width: origViewport.width,
-          height: origViewport.height,
-        });
+        newPage.drawImage(jpg, { x: 0, y: 0, width: origViewport.width, height: origViewport.height });
       }
 
       if (stripMeta) {
         outDoc.setProducer("");
         outDoc.setCreator("");
       }
-
       outBytes = await outDoc.save({ useObjectStreams: true });
     }
 
@@ -576,8 +565,7 @@ document.getElementById("btnCompressPdf").addEventListener("click", async () => 
     }
 
     const baseName = file.name.replace(/\.pdf$/i, "");
-    const blob = new Blob([outBytes], { type: "application/pdf" });
-    downloadBlob(blob, `${baseName}-otimizado.pdf`);
+    downloadBlob(new Blob([outBytes], { type: "application/pdf" }), `${baseName}-otimizado.pdf`);
     setStatus(`PDF reduzido com sucesso! Economia de ${savedPct}%.`, "ok");
   } catch (err) {
     setStatus(`Erro ao otimizar PDF: ${err.message}`, "err");
@@ -587,7 +575,272 @@ document.getElementById("btnCompressPdf").addEventListener("click", async () => 
 });
 
 // ======================================================
-// 3) Conversor de Imagem (nativo via Canvas)
+// 3) Unir PDFs (com reordenação)
+// ======================================================
+const mergeInput = document.getElementById("mergeInput");
+const mergeListEl = document.getElementById("mergeList");
+let mergeFiles = [];
+
+function renderMergeList() {
+  mergeListEl.innerHTML = "";
+  if (!mergeFiles.length) {
+    mergeListEl.classList.remove("show");
+    return;
+  }
+  mergeListEl.classList.add("show");
+  mergeFiles.forEach((file, idx) => {
+    const row = document.createElement("div");
+    row.className = "merge-item";
+    row.innerHTML = `
+      <span>${idx + 1}. ${escapeXml(file.name)} (${formatBytes(file.size)})</span>
+      <div class="merge-actions">
+        <button type="button" data-act="up" data-idx="${idx}" title="Subir">▲</button>
+        <button type="button" data-act="down" data-idx="${idx}" title="Descer">▼</button>
+        <button type="button" data-act="del" data-idx="${idx}" title="Remover">✕</button>
+      </div>
+    `;
+    mergeListEl.appendChild(row);
+  });
+}
+
+mergeInput.addEventListener("change", () => {
+  const incoming = Array.from(mergeInput.files || []);
+  if (incoming.length) {
+    mergeFiles = mergeFiles.concat(incoming);
+    renderMergeList();
+  }
+});
+
+mergeListEl.addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  const idx = parseInt(btn.dataset.idx, 10);
+  const act = btn.dataset.act;
+  if (act === "up" && idx > 0) {
+    [mergeFiles[idx - 1], mergeFiles[idx]] = [mergeFiles[idx], mergeFiles[idx - 1]];
+  } else if (act === "down" && idx < mergeFiles.length - 1) {
+    [mergeFiles[idx + 1], mergeFiles[idx]] = [mergeFiles[idx], mergeFiles[idx + 1]];
+  } else if (act === "del") {
+    mergeFiles.splice(idx, 1);
+  }
+  renderMergeList();
+});
+
+document.getElementById("btnMergePdf").addEventListener("click", async () => {
+  if (mergeFiles.length < 2) {
+    return setStatus("Selecione pelo menos 2 arquivos PDF para unir.", "err");
+  }
+  const rawName = document.getElementById("mergeOutName").value.trim();
+  const btn = document.getElementById("btnMergePdf");
+
+  try {
+    btn.disabled = true;
+    const mergedDoc = await PDFLib.PDFDocument.create();
+
+    for (let i = 0; i < mergeFiles.length; i++) {
+      setStatus(`Adicionando PDF ${i + 1} de ${mergeFiles.length}: ${mergeFiles[i].name}...`);
+      const src = await PDFLib.PDFDocument.load(await mergeFiles[i].arrayBuffer(), { ignoreEncryption: false });
+      const copied = await mergedDoc.copyPages(src, src.getPageIndices());
+      copied.forEach((p) => mergedDoc.addPage(p));
+    }
+
+    setStatus("Gerando PDF unificado...");
+    const outBytes = await mergedDoc.save({ useObjectStreams: true });
+    const outName = rawName ? rawName.replace(/\.pdf$/i, "") : "documentos-unidos";
+    downloadBlob(new Blob([outBytes], { type: "application/pdf" }), `${outName}.pdf`);
+    setStatus(`Sucesso! ${mergeFiles.length} PDFs unidos (${mergedDoc.getPageCount()} páginas).`, "ok");
+  } catch (err) {
+    setStatus(`Erro ao unir PDFs: ${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ======================================================
+// 4) Formatação ABNT (.docx via JSZip + XML)
+// ======================================================
+const abntAddCover = document.getElementById("abntAddCover");
+const abntCoverFields = document.getElementById("abntCoverFields");
+abntAddCover.addEventListener("change", () => {
+  abntCoverFields.style.display = abntAddCover.checked ? "block" : "none";
+});
+
+const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+function makeWEl(doc, tag, attrs = {}) {
+  const el = doc.createElementNS(W_NS, `w:${tag}`);
+  for (const [k, v] of Object.entries(attrs)) {
+    el.setAttributeNS(W_NS, `w:${k}`, String(v));
+  }
+  return el;
+}
+
+function getOrCreateChild(doc, parent, tag) {
+  let child = parent.getElementsByTagNameNS(W_NS, tag)[0];
+  if (!child) {
+    child = doc.createElementNS(W_NS, `w:${tag}`);
+    parent.insertBefore(child, parent.firstChild);
+  }
+  return child;
+}
+
+function buildCoverParagraph(doc, text, fontName, opts = {}) {
+  const p = makeWEl(doc, "p");
+  const pPr = makeWEl(doc, "pPr");
+  pPr.appendChild(makeWEl(doc, "jc", { val: "center" }));
+  pPr.appendChild(makeWEl(doc, "spacing", {
+    before: opts.before || "0",
+    after: opts.after || "120",
+    line: "360",
+    lineRule: "auto",
+  }));
+  p.appendChild(pPr);
+
+  const r = makeWEl(doc, "r");
+  const rPr = makeWEl(doc, "rPr");
+  rPr.appendChild(makeWEl(doc, "rFonts", { ascii: fontName, hAnsi: fontName, cs: fontName }));
+  if (opts.bold) rPr.appendChild(makeWEl(doc, "b"));
+  rPr.appendChild(makeWEl(doc, "sz", { val: "24" }));
+  rPr.appendChild(makeWEl(doc, "szCs", { val: "24" }));
+  r.appendChild(rPr);
+
+  const t = makeWEl(doc, "t");
+  t.setAttribute("xml:space", "preserve");
+  t.textContent = text;
+  r.appendChild(t);
+  p.appendChild(r);
+  return p;
+}
+
+function buildPageBreakParagraph(doc) {
+  const p = makeWEl(doc, "p");
+  const r = makeWEl(doc, "r");
+  r.appendChild(makeWEl(doc, "br", { type: "page" }));
+  p.appendChild(r);
+  return p;
+}
+
+document.getElementById("btnFormatAbnt").addEventListener("click", async () => {
+  const file = document.getElementById("abntInput").files[0];
+  if (!file) return setStatus("Selecione um arquivo .docx primeiro.", "err");
+
+  const fontName = document.getElementById("abntFont").value;
+  const indentTwips = document.getElementById("abntIndent").value;
+  const addCover = abntAddCover.checked;
+  const btn = document.getElementById("btnFormatAbnt");
+
+  try {
+    btn.disabled = true;
+    setStatus("Lendo documento Word (.docx)...");
+    const zip = await JSZip.loadAsync(await file.arrayBuffer());
+    const docEntry = zip.file("word/document.xml");
+    if (!docEntry) {
+      throw new Error("Arquivo inválido: não é um documento .docx válido.");
+    }
+
+    const parser = new DOMParser();
+    const serializer = new XMLSerializer();
+    const doc = parser.parseFromString(await docEntry.async("string"), "application/xml");
+    const body = doc.getElementsByTagNameNS(W_NS, "body")[0];
+    if (!body) throw new Error("Não foi possível localizar o corpo do documento.");
+
+    setStatus("Aplicando margens 3-3-2-2, A4, fonte 12 pt e espaçamento 1,5...");
+
+    // A4 (21 x 29,7 cm) e margens ABNT (Sup/Esq 3 cm = 1701, Inf/Dir 2 cm = 1134 twips)
+    Array.from(doc.getElementsByTagNameNS(W_NS, "sectPr")).forEach((sectPr) => {
+      let pgSz = sectPr.getElementsByTagNameNS(W_NS, "pgSz")[0];
+      if (!pgSz) { pgSz = makeWEl(doc, "pgSz"); sectPr.appendChild(pgSz); }
+      pgSz.setAttributeNS(W_NS, "w:w", "11906");
+      pgSz.setAttributeNS(W_NS, "w:h", "16838");
+
+      let pgMar = sectPr.getElementsByTagNameNS(W_NS, "pgMar")[0];
+      if (!pgMar) { pgMar = makeWEl(doc, "pgMar"); sectPr.appendChild(pgMar); }
+      pgMar.setAttributeNS(W_NS, "w:top", "1701");
+      pgMar.setAttributeNS(W_NS, "w:left", "1701");
+      pgMar.setAttributeNS(W_NS, "w:bottom", "1134");
+      pgMar.setAttributeNS(W_NS, "w:right", "1134");
+    });
+
+    // Parágrafos do corpo
+    Array.from(body.getElementsByTagNameNS(W_NS, "p")).forEach((p) => {
+      if (!(p.textContent || "").trim()) return;
+
+      const pPr = getOrCreateChild(doc, p, "pPr");
+      const pStyle = pPr.getElementsByTagNameNS(W_NS, "pStyle")[0];
+      const styleVal = pStyle ? (pStyle.getAttributeNS(W_NS, "val") || pStyle.getAttribute("w:val") || "") : "";
+      const isHeading = /heading|t[ií]tulo/i.test(styleVal);
+
+      let spacing = pPr.getElementsByTagNameNS(W_NS, "spacing")[0];
+      if (!spacing) { spacing = makeWEl(doc, "spacing"); pPr.appendChild(spacing); }
+      spacing.setAttributeNS(W_NS, "w:line", "360");
+      spacing.setAttributeNS(W_NS, "w:lineRule", "auto");
+      spacing.setAttributeNS(W_NS, "w:before", isHeading ? "240" : "0");
+      spacing.setAttributeNS(W_NS, "w:after", isHeading ? "120" : "0");
+
+      let jc = pPr.getElementsByTagNameNS(W_NS, "jc")[0];
+      if (!jc) { jc = makeWEl(doc, "jc"); pPr.appendChild(jc); }
+      jc.setAttributeNS(W_NS, "w:val", isHeading ? "left" : "both");
+
+      let ind = pPr.getElementsByTagNameNS(W_NS, "ind")[0];
+      if (!ind) { ind = makeWEl(doc, "ind"); pPr.appendChild(ind); }
+      if (!isHeading && indentTwips !== "0") {
+        ind.setAttributeNS(W_NS, "w:firstLine", indentTwips);
+      } else {
+        ind.removeAttributeNS(W_NS, "firstLine");
+      }
+
+      Array.from(p.getElementsByTagNameNS(W_NS, "r")).forEach((r) => {
+        const rPr = getOrCreateChild(doc, r, "rPr");
+        let rFonts = rPr.getElementsByTagNameNS(W_NS, "rFonts")[0];
+        if (!rFonts) { rFonts = makeWEl(doc, "rFonts"); rPr.appendChild(rFonts); }
+        rFonts.setAttributeNS(W_NS, "w:ascii", fontName);
+        rFonts.setAttributeNS(W_NS, "w:hAnsi", fontName);
+        rFonts.setAttributeNS(W_NS, "w:cs", fontName);
+
+        let sz = rPr.getElementsByTagNameNS(W_NS, "sz")[0];
+        if (!sz) { sz = makeWEl(doc, "sz"); rPr.appendChild(sz); }
+        sz.setAttributeNS(W_NS, "w:val", "24");
+
+        let szCs = rPr.getElementsByTagNameNS(W_NS, "szCs")[0];
+        if (!szCs) { szCs = makeWEl(doc, "szCs"); rPr.appendChild(szCs); }
+        szCs.setAttributeNS(W_NS, "w:val", "24");
+      });
+    });
+
+    // Capa ABNT opcional
+    if (addCover) {
+      const inst = (document.getElementById("abntInst").value.trim() || "INSTITUIÇÃO").toUpperCase();
+      const author = (document.getElementById("abntAuthor").value.trim() || "NOME DO AUTOR").toUpperCase();
+      const title = (document.getElementById("abntTitle").value.trim() || file.name.replace(/\.docx$/i, "")).toUpperCase();
+      const cityYear = document.getElementById("abntCityYear").value.trim() || "CIDADE — 2026";
+
+      const firstChild = body.firstChild;
+      [
+        buildCoverParagraph(doc, inst, fontName, { bold: true, after: "480" }),
+        buildCoverParagraph(doc, author, fontName, { after: "2400" }),
+        buildCoverParagraph(doc, title, fontName, { bold: true, after: "3600" }),
+        buildCoverParagraph(doc, cityYear, fontName, { before: "1200" }),
+        buildPageBreakParagraph(doc),
+      ].forEach((node) => body.insertBefore(node, firstChild));
+    }
+
+    zip.file("word/document.xml", serializer.serializeToString(doc));
+    const blob = await zip.generateAsync({
+      type: "blob",
+      mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    });
+
+    downloadBlob(blob, `${file.name.replace(/\.docx$/i, "")}-ABNT.docx`);
+    setStatus(`Documento formatado nas normas ABNT (${fontName} 12 pt, A4, 3-3-2-2)!`, "ok");
+  } catch (err) {
+    setStatus(`Erro ao formatar ABNT: ${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ======================================================
+// 5) Conversor de Imagem (nativo via Canvas)
 // ======================================================
 document.getElementById("btnImgConvert").addEventListener("click", async () => {
   const file = document.getElementById("imgInput").files[0];
@@ -614,8 +867,7 @@ document.getElementById("btnImgConvert").addEventListener("click", async () => {
     URL.revokeObjectURL(url);
 
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, mime, quality));
-    const baseName = file.name.replace(/\.[^.]+$/, "");
-    downloadBlob(blob, `${baseName}.${ext}`);
+    downloadBlob(blob, `${file.name.replace(/\.[^.]+$/, "")}.${ext}`);
     setStatus(`Imagem convertida para ${ext.toUpperCase()}!`, "ok");
   } catch (err) {
     setStatus(`Erro ao converter imagem: ${err.message}`, "err");
@@ -623,14 +875,13 @@ document.getElementById("btnImgConvert").addEventListener("click", async () => {
 });
 
 // ======================================================
-// 4) Imagem(ns) -> PDF (via pdf-lib, sem dependências extras)
+// 6) Imagem(ns) -> PDF (via pdf-lib)
 // ======================================================
 async function loadImageAsPdfEmbed(pdfDoc, file) {
-  const type = file.type;
-  if (type === "image/png") {
+  if (file.type === "image/png") {
     return await pdfDoc.embedPng(await file.arrayBuffer());
   }
-  if (type === "image/jpeg") {
+  if (file.type === "image/jpeg") {
     return await pdfDoc.embedJpg(await file.arrayBuffer());
   }
 
@@ -669,48 +920,40 @@ document.getElementById("btnImgToPdf").addEventListener("click", async () => {
   try {
     btn.disabled = true;
     const pdfDoc = await PDFLib.PDFDocument.create();
-
-    const sizesPt = {
-      a4: [595.28, 841.89],
-      letter: [612, 792],
-    };
+    const sizesPt = { a4: [595.28, 841.89], letter: [612, 792] };
 
     for (let i = 0; i < files.length; i++) {
       setStatus(`Adicionando imagem ${i + 1} de ${files.length}...`);
       const embedded = await loadImageAsPdfEmbed(pdfDoc, files[i]);
-      const imgW = embedded.width;
-      const imgH = embedded.height;
+      const { width: imgW, height: imgH } = embedded;
 
       if (pageSize === "fit") {
-        const pageW = imgW + margin * 2;
-        const pageH = imgH + margin * 2;
-        const page = pdfDoc.addPage([pageW, pageH]);
+        const page = pdfDoc.addPage([imgW + margin * 2, imgH + margin * 2]);
         page.drawImage(embedded, { x: margin, y: margin, width: imgW, height: imgH });
       } else {
         let [pageW, pageH] = sizesPt[pageSize];
-        const isImgLandscape = imgW > imgH;
-        if (orientation === "landscape" || (orientation === "auto" && isImgLandscape)) {
+        if (orientation === "landscape" || (orientation === "auto" && imgW > imgH)) {
           [pageW, pageH] = [pageH, pageW];
         }
-
-        const availW = Math.max(1, pageW - margin * 2);
-        const availH = Math.max(1, pageH - margin * 2);
-        const scale = Math.min(availW / imgW, availH / imgH);
+        const scale = Math.min(
+          Math.max(1, pageW - margin * 2) / imgW,
+          Math.max(1, pageH - margin * 2) / imgH
+        );
         const drawW = imgW * scale;
         const drawH = imgH * scale;
-        const x = (pageW - drawW) / 2;
-        const y = (pageH - drawH) / 2;
-
         const page = pdfDoc.addPage([pageW, pageH]);
-        page.drawImage(embedded, { x, y, width: drawW, height: drawH });
+        page.drawImage(embedded, {
+          x: (pageW - drawW) / 2,
+          y: (pageH - drawH) / 2,
+          width: drawW,
+          height: drawH,
+        });
       }
     }
 
     setStatus("Finalizando PDF...");
     const pdfBytes = await pdfDoc.save({ useObjectStreams: true });
-    const baseName = rawName
-      ? rawName.replace(/\.pdf$/i, "")
-      : files[0].name.replace(/\.[^.]+$/, "");
+    const baseName = rawName ? rawName.replace(/\.pdf$/i, "") : files[0].name.replace(/\.[^.]+$/, "");
     downloadBlob(new Blob([pdfBytes], { type: "application/pdf" }), `${baseName}.pdf`);
     setStatus(`PDF gerado com ${files.length} página(s)!`, "ok");
   } catch (err) {
@@ -721,7 +964,222 @@ document.getElementById("btnImgToPdf").addEventListener("click", async () => {
 });
 
 // ======================================================
-// 5) Vídeo/Áudio -> MP3 (FFmpeg.wasm single-thread)
+// 7) Remover Marca d'água (Inpainting por difusão em Canvas)
+// ======================================================
+const wmInput = document.getElementById("wmInput");
+const wmStage = document.getElementById("wmStage");
+const wmCanvas = document.getElementById("wmCanvas");
+const wmCtx = wmCanvas.getContext("2d", { willReadFrequently: true });
+const wmBrushSize = document.getElementById("wmBrushSize");
+const wmBrushVal = document.getElementById("wmBrushVal");
+
+const wmBaseCanvas = document.createElement("canvas");
+const wmBaseCtx = wmBaseCanvas.getContext("2d", { willReadFrequently: true });
+const wmMaskCanvas = document.createElement("canvas");
+const wmMaskCtx = wmMaskCanvas.getContext("2d", { willReadFrequently: true });
+
+let wmHasImage = false;
+let wmDrawing = false;
+let wmLastPt = null;
+let wmFileNameBase = "imagem-limpa";
+
+wmBrushSize.addEventListener("input", () => {
+  wmBrushVal.textContent = `${wmBrushSize.value}px`;
+});
+
+function renderWmPreview() {
+  wmCtx.clearRect(0, 0, wmCanvas.width, wmCanvas.height);
+  wmCtx.drawImage(wmBaseCanvas, 0, 0);
+  wmCtx.save();
+  wmCtx.globalAlpha = 0.45;
+  wmCtx.drawImage(wmMaskCanvas, 0, 0);
+  wmCtx.restore();
+}
+
+function getCanvasPoint(e) {
+  const rect = wmCanvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - rect.left) * (wmCanvas.width / rect.width),
+    y: (e.clientY - rect.top) * (wmCanvas.height / rect.height),
+  };
+}
+
+function paintMaskStroke(pt) {
+  const radius = parseFloat(wmBrushSize.value) / 2;
+  wmMaskCtx.strokeStyle = "#ef4444";
+  wmMaskCtx.fillStyle = "#ef4444";
+  wmMaskCtx.lineCap = "round";
+  wmMaskCtx.lineJoin = "round";
+  wmMaskCtx.lineWidth = radius * 2;
+
+  if (!wmLastPt) {
+    wmMaskCtx.beginPath();
+    wmMaskCtx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
+    wmMaskCtx.fill();
+  } else {
+    wmMaskCtx.beginPath();
+    wmMaskCtx.moveTo(wmLastPt.x, wmLastPt.y);
+    wmMaskCtx.lineTo(pt.x, pt.y);
+    wmMaskCtx.stroke();
+  }
+  wmLastPt = pt;
+  renderWmPreview();
+}
+
+wmCanvas.addEventListener("pointerdown", (e) => {
+  if (!wmHasImage) return;
+  wmDrawing = true;
+  wmLastPt = null;
+  wmCanvas.setPointerCapture(e.pointerId);
+  paintMaskStroke(getCanvasPoint(e));
+});
+
+wmCanvas.addEventListener("pointermove", (e) => {
+  if (!wmDrawing || !wmHasImage) return;
+  paintMaskStroke(getCanvasPoint(e));
+});
+
+["pointerup", "pointercancel"].forEach((ev) => {
+  wmCanvas.addEventListener(ev, () => {
+    wmDrawing = false;
+    wmLastPt = null;
+  });
+});
+
+wmInput.addEventListener("change", () => {
+  const file = wmInput.files[0];
+  if (!file) return;
+  wmFileNameBase = file.name.replace(/\.[^.]+$/, "");
+
+  const img = new Image();
+  const url = URL.createObjectURL(file);
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    wmCanvas.width = wmBaseCanvas.width = wmMaskCanvas.width = img.naturalWidth;
+    wmCanvas.height = wmBaseCanvas.height = wmMaskCanvas.height = img.naturalHeight;
+    wmBaseCtx.drawImage(img, 0, 0);
+    wmMaskCtx.clearRect(0, 0, wmMaskCanvas.width, wmMaskCanvas.height);
+    wmHasImage = true;
+    wmStage.classList.add("show");
+    renderWmPreview();
+    setStatus("Imagem carregada! Pinte sobre a marca d'água e clique em 'Remover área marcada'.", "ok");
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    setStatus("Não foi possível carregar essa imagem.", "err");
+  };
+  img.src = url;
+});
+
+document.getElementById("btnWmUndo").addEventListener("click", () => {
+  if (!wmHasImage) return;
+  wmMaskCtx.clearRect(0, 0, wmMaskCanvas.width, wmMaskCanvas.height);
+  renderWmPreview();
+  setStatus("Seleção limpa.", "");
+});
+
+document.getElementById("btnWmApply").addEventListener("click", () => {
+  if (!wmHasImage) return setStatus("Selecione uma imagem primeiro.", "err");
+
+  const w = wmBaseCanvas.width;
+  const h = wmBaseCanvas.height;
+  const imgData = wmBaseCtx.getImageData(0, 0, w, h);
+  const maskData = wmMaskCtx.getImageData(0, 0, w, h).data;
+  const data = imgData.data;
+
+  const mask = new Uint8Array(w * h);
+  let count = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (maskData[i * 4 + 3] > 20) {
+      mask[i] = 1;
+      count++;
+    }
+  }
+  if (!count) return setStatus("Pinte sobre a marca d'água antes de clicar em remover.", "warn");
+
+  setStatus("Reconstruindo área marcada...");
+  const known = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) known[i] = mask[i] ? 0 : 1;
+
+  let remaining = count;
+  const nextKnown = new Uint8Array(known);
+  const dx = [-1, 0, 1, -1, 1, -1, 0, 1];
+  const dy = [-1, -1, -1, 0, 0, 1, 1, 1];
+
+  for (let safety = 0; remaining > 0 && safety < 400; safety++) {
+    let filled = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = y * w + x;
+        if (known[idx]) continue;
+
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let k = 0; k < 8; k++) {
+          const nx = x + dx[k];
+          const ny = y + dy[k];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const nIdx = ny * w + nx;
+          if (known[nIdx]) {
+            r += data[nIdx * 4];
+            g += data[nIdx * 4 + 1];
+            b += data[nIdx * 4 + 2];
+            n++;
+          }
+        }
+        if (n > 0) {
+          data[idx * 4] = r / n;
+          data[idx * 4 + 1] = g / n;
+          data[idx * 4 + 2] = b / n;
+          data[idx * 4 + 3] = 255;
+          nextKnown[idx] = 1;
+          filled++;
+        }
+      }
+    }
+    if (filled === 0) break;
+    known.set(nextKnown);
+    remaining -= filled;
+  }
+
+  const copy = new Uint8ClampedArray(data);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const idx = y * w + x;
+        if (!mask[idx]) continue;
+        let r = 0, g = 0, b = 0;
+        for (let ky = -1; ky <= 1; ky++) {
+          for (let kx = -1; kx <= 1; kx++) {
+            const nIdx = (y + ky) * w + (x + kx);
+            r += copy[nIdx * 4];
+            g += copy[nIdx * 4 + 1];
+            b += copy[nIdx * 4 + 2];
+          }
+        }
+        data[idx * 4] = r / 9;
+        data[idx * 4 + 1] = g / 9;
+        data[idx * 4 + 2] = b / 9;
+      }
+    }
+    copy.set(data);
+  }
+
+  wmBaseCtx.putImageData(imgData, 0, 0);
+  wmMaskCtx.clearRect(0, 0, w, h);
+  renderWmPreview();
+  setStatus("Marca d'água removida! Você pode pintar outra área ou clicar em 'Baixar imagem limpa'.", "ok");
+});
+
+document.getElementById("btnWmDownload").addEventListener("click", () => {
+  if (!wmHasImage) return setStatus("Selecione uma imagem primeiro.", "err");
+  wmBaseCanvas.toBlob((blob) => {
+    downloadBlob(blob, `${wmFileNameBase}-sem-marca.png`);
+    setStatus("Imagem salva com sucesso!", "ok");
+  }, "image/png");
+});
+
+// ======================================================
+// 8) Vídeo/Áudio -> MP3 (FFmpeg.wasm single-thread)
 // ======================================================
 let ffmpegInstance = null;
 
@@ -759,9 +1217,7 @@ document.getElementById("btnMediaToMp3").addEventListener("click", async () => {
     await ffmpeg.exec(["-i", inputName, "-vn", "-ab", bitrate, outputName]);
 
     const data = await ffmpeg.readFile(outputName);
-    const blob = new Blob([data.buffer], { type: "audio/mpeg" });
-    const baseName = file.name.replace(/\.[^.]+$/, "");
-    downloadBlob(blob, `${baseName}.mp3`);
+    downloadBlob(new Blob([data.buffer], { type: "audio/mpeg" }), `${file.name.replace(/\.[^.]+$/, "")}.mp3`);
 
     await ffmpeg.deleteFile(inputName);
     await ffmpeg.deleteFile(outputName);
