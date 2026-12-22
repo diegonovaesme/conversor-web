@@ -992,7 +992,7 @@ document.getElementById("btnImgToPdf").addEventListener("click", async () => {
 });
 
 // ======================================================
-// 7) Remover Marca d'água (Inpainting por difusão em Canvas)
+// 7) Remover Marca d'água (Imagem e PDF)
 // ======================================================
 const wmInput = document.getElementById("wmInput");
 const wmStage = document.getElementById("wmStage");
@@ -1001,18 +1001,32 @@ const wmCtx = wmCanvas.getContext("2d", { willReadFrequently: true });
 const wmBrushSize = document.getElementById("wmBrushSize");
 const wmBrushVal = document.getElementById("wmBrushVal");
 
+const wmPdfControls = document.getElementById("wmPdfControls");
+const wmPdfMode = document.getElementById("wmPdfMode");
+const wmThreshold = document.getElementById("wmThreshold");
+const wmThresholdVal = document.getElementById("wmThresholdVal");
+const wmApplyAllPages = document.getElementById("wmApplyAllPages");
+const wmPageIndicator = document.getElementById("wmPageIndicator");
+
 const wmBaseCanvas = document.createElement("canvas");
 const wmBaseCtx = wmBaseCanvas.getContext("2d", { willReadFrequently: true });
 const wmMaskCanvas = document.createElement("canvas");
 const wmMaskCtx = wmMaskCanvas.getContext("2d", { willReadFrequently: true });
 
-let wmHasImage = false;
+let wmHasFile = false;
+let wmIsPdf = false;
+let wmPdfDoc = null;
+let wmPdfPageNum = 1;
 let wmDrawing = false;
 let wmLastPt = null;
-let wmFileNameBase = "imagem-limpa";
+let wmFileNameBase = "arquivo-limpo";
 
 wmBrushSize.addEventListener("input", () => {
   wmBrushVal.textContent = `${wmBrushSize.value}px`;
+});
+
+wmThreshold.addEventListener("input", () => {
+  wmThresholdVal.textContent = wmThreshold.value;
 });
 
 function renderWmPreview() {
@@ -1055,7 +1069,7 @@ function paintMaskStroke(pt) {
 }
 
 wmCanvas.addEventListener("pointerdown", (e) => {
-  if (!wmHasImage) return;
+  if (!wmHasFile) return;
   wmDrawing = true;
   wmLastPt = null;
   wmCanvas.setPointerCapture(e.pointerId);
@@ -1063,7 +1077,7 @@ wmCanvas.addEventListener("pointerdown", (e) => {
 });
 
 wmCanvas.addEventListener("pointermove", (e) => {
-  if (!wmDrawing || !wmHasImage) return;
+  if (!wmDrawing || !wmHasFile) return;
   paintMaskStroke(getCanvasPoint(e));
 });
 
@@ -1074,11 +1088,47 @@ wmCanvas.addEventListener("pointermove", (e) => {
   });
 });
 
-wmInput.addEventListener("change", () => {
+async function renderWmPdfPage(pageNum) {
+  const page = await wmPdfDoc.getPage(pageNum);
+  const viewport = page.getViewport({ scale: 1.8 });
+  wmCanvas.width = wmBaseCanvas.width = wmMaskCanvas.width = Math.ceil(viewport.width);
+  wmCanvas.height = wmBaseCanvas.height = wmMaskCanvas.height = Math.ceil(viewport.height);
+
+  wmBaseCtx.fillStyle = "#ffffff";
+  wmBaseCtx.fillRect(0, 0, wmBaseCanvas.width, wmBaseCanvas.height);
+  await page.render({ canvasContext: wmBaseCtx, viewport }).promise;
+
+  wmMaskCtx.clearRect(0, 0, wmMaskCanvas.width, wmMaskCanvas.height);
+  wmPageIndicator.textContent = `Página ${pageNum} de ${wmPdfDoc.numPages}`;
+  renderWmPreview();
+}
+
+wmInput.addEventListener("change", async () => {
   const file = wmInput.files[0];
   if (!file) return;
   wmFileNameBase = file.name.replace(/\.[^.]+$/, "");
 
+  if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+    try {
+      setStatus("Carregando PDF...");
+      wmIsPdf = true;
+      wmPdfDoc = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      wmPdfPageNum = 1;
+      wmPdfControls.style.display = "block";
+      wmHasFile = true;
+      wmStage.classList.add("show");
+      await renderWmPdfPage(wmPdfPageNum);
+      setStatus(`PDF carregado (${wmPdfDoc.numPages} página(s)). Escolha o modo e clique em 'Remover marca d'água'.`, "ok");
+    } catch (err) {
+      setStatus(`Erro ao carregar PDF: ${err.message}`, "err");
+    }
+    return;
+  }
+
+  // Caso seja imagem
+  wmIsPdf = false;
+  wmPdfDoc = null;
+  wmPdfControls.style.display = "none";
   const img = new Image();
   const url = URL.createObjectURL(file);
   img.onload = () => {
@@ -1087,10 +1137,10 @@ wmInput.addEventListener("change", () => {
     wmCanvas.height = wmBaseCanvas.height = wmMaskCanvas.height = img.naturalHeight;
     wmBaseCtx.drawImage(img, 0, 0);
     wmMaskCtx.clearRect(0, 0, wmMaskCanvas.width, wmMaskCanvas.height);
-    wmHasImage = true;
+    wmHasFile = true;
     wmStage.classList.add("show");
     renderWmPreview();
-    setStatus("Imagem carregada! Pinte sobre a marca d'água e clique em 'Remover área marcada'.", "ok");
+    setStatus("Imagem carregada! Pinte sobre a marca d'água e clique em 'Remover marca d'água'.", "ok");
   };
   img.onerror = () => {
     URL.revokeObjectURL(url);
@@ -1099,35 +1149,58 @@ wmInput.addEventListener("change", () => {
   img.src = url;
 });
 
+document.getElementById("btnWmPrevPage").addEventListener("click", async () => {
+  if (!wmIsPdf || !wmPdfDoc || wmPdfPageNum <= 1) return;
+  wmPdfPageNum--;
+  await renderWmPdfPage(wmPdfPageNum);
+});
+
+document.getElementById("btnWmNextPage").addEventListener("click", async () => {
+  if (!wmIsPdf || !wmPdfDoc || wmPdfPageNum >= wmPdfDoc.numPages) return;
+  wmPdfPageNum++;
+  await renderWmPdfPage(wmPdfPageNum);
+});
+
 document.getElementById("btnWmUndo").addEventListener("click", () => {
-  if (!wmHasImage) return;
+  if (!wmHasFile) return;
   wmMaskCtx.clearRect(0, 0, wmMaskCanvas.width, wmMaskCanvas.height);
   renderWmPreview();
   setStatus("Seleção limpa.", "");
 });
 
-document.getElementById("btnWmApply").addEventListener("click", () => {
-  if (!wmHasImage) return setStatus("Selecione uma imagem primeiro.", "err");
+function applyLightColorRemoval(ctx, width, height, threshold) {
+  const imgData = ctx.getImageData(0, 0, width, height);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (lum >= threshold) {
+      d[i] = 255;
+      d[i + 1] = 255;
+      d[i + 2] = 255;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
 
-  const w = wmBaseCanvas.width;
-  const h = wmBaseCanvas.height;
-  const imgData = wmBaseCtx.getImageData(0, 0, w, h);
-  const maskData = wmMaskCtx.getImageData(0, 0, w, h).data;
+function applyMaskInpainting(targetCtx, width, height, maskData) {
+  const imgData = targetCtx.getImageData(0, 0, width, height);
   const data = imgData.data;
 
-  const mask = new Uint8Array(w * h);
+  const mask = new Uint8Array(width * height);
   let count = 0;
-  for (let i = 0; i < w * h; i++) {
+  for (let i = 0; i < width * height; i++) {
     if (maskData[i * 4 + 3] > 20) {
       mask[i] = 1;
       count++;
     }
   }
-  if (!count) return setStatus("Pinte sobre a marca d'água antes de clicar em remover.", "warn");
+  if (!count) return false;
 
-  setStatus("Reconstruindo área marcada...");
-  const known = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) known[i] = mask[i] ? 0 : 1;
+  const known = new Uint8Array(width * height);
+  for (let i = 0; i < width * height; i++) known[i] = mask[i] ? 0 : 1;
 
   let remaining = count;
   const nextKnown = new Uint8Array(known);
@@ -1136,17 +1209,17 @@ document.getElementById("btnWmApply").addEventListener("click", () => {
 
   for (let safety = 0; remaining > 0 && safety < 400; safety++) {
     let filled = 0;
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const idx = y * w + x;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = y * width + x;
         if (known[idx]) continue;
 
         let r = 0, g = 0, b = 0, n = 0;
         for (let k = 0; k < 8; k++) {
           const nx = x + dx[k];
           const ny = y + dy[k];
-          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
-          const nIdx = ny * w + nx;
+          if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+          const nIdx = ny * width + nx;
           if (known[nIdx]) {
             r += data[nIdx * 4];
             g += data[nIdx * 4 + 1];
@@ -1169,41 +1242,93 @@ document.getElementById("btnWmApply").addEventListener("click", () => {
     remaining -= filled;
   }
 
-  const copy = new Uint8ClampedArray(data);
-  for (let pass = 0; pass < 3; pass++) {
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        const idx = y * w + x;
-        if (!mask[idx]) continue;
-        let r = 0, g = 0, b = 0;
-        for (let ky = -1; ky <= 1; ky++) {
-          for (let kx = -1; kx <= 1; kx++) {
-            const nIdx = (y + ky) * w + (x + kx);
-            r += copy[nIdx * 4];
-            g += copy[nIdx * 4 + 1];
-            b += copy[nIdx * 4 + 2];
-          }
-        }
-        data[idx * 4] = r / 9;
-        data[idx * 4 + 1] = g / 9;
-        data[idx * 4 + 2] = b / 9;
-      }
-    }
-    copy.set(data);
+  targetCtx.putImageData(imgData, 0, 0);
+  return true;
+}
+
+document.getElementById("btnWmApply").addEventListener("click", () => {
+  if (!wmHasFile) return setStatus("Selecione uma imagem ou PDF primeiro.", "err");
+
+  if (wmIsPdf && wmPdfMode.value === "threshold") {
+    const threshold = parseInt(wmThreshold.value, 10);
+    applyLightColorRemoval(wmBaseCtx, wmBaseCanvas.width, wmBaseCanvas.height, threshold);
+    renderWmPreview();
+    setStatus(`Prévia atualizada (filtro ${threshold}). Se estiver bom, clique em 'Baixar arquivo limpo'.`, "ok");
+    return;
   }
 
-  wmBaseCtx.putImageData(imgData, 0, 0);
-  wmMaskCtx.clearRect(0, 0, w, h);
+  setStatus("Reconstruindo área marcada...");
+  const maskData = wmMaskCtx.getImageData(0, 0, wmMaskCanvas.width, wmMaskCanvas.height).data;
+  const ok = applyMaskInpainting(wmBaseCtx, wmBaseCanvas.width, wmBaseCanvas.height, maskData);
+  if (!ok) {
+    return setStatus("Pinte sobre a marca d'água antes de clicar em remover.", "warn");
+  }
+  wmMaskCtx.clearRect(0, 0, wmMaskCanvas.width, wmMaskCanvas.height);
   renderWmPreview();
-  setStatus("Marca d'água removida! Você pode pintar outra área ou clicar em 'Baixar imagem limpa'.", "ok");
+  setStatus("Área removida! Você pode ajustar mais ou clicar em 'Baixar arquivo limpo'.", "ok");
 });
 
-document.getElementById("btnWmDownload").addEventListener("click", () => {
-  if (!wmHasImage) return setStatus("Selecione uma imagem primeiro.", "err");
-  wmBaseCanvas.toBlob((blob) => {
-    downloadBlob(blob, `${wmFileNameBase}-sem-marca.png`);
-    setStatus("Imagem salva com sucesso!", "ok");
-  }, "image/png");
+document.getElementById("btnWmDownload").addEventListener("click", async () => {
+  if (!wmHasFile) return setStatus("Selecione uma imagem ou PDF primeiro.", "err");
+
+  if (!wmIsPdf) {
+    wmBaseCanvas.toBlob((blob) => {
+      downloadBlob(blob, `${wmFileNameBase}-sem-marca.png`);
+      setStatus("Imagem salva com sucesso!", "ok");
+    }, "image/png");
+    return;
+  }
+
+  // Exportação do PDF limpo
+  const btn = document.getElementById("btnWmDownload");
+  try {
+    btn.disabled = true;
+    const outDoc = await PDFLib.PDFDocument.create();
+    const threshold = parseInt(wmThreshold.value, 10);
+    const mode = wmPdfMode.value;
+    const applyAll = wmApplyAllPages.checked;
+    const savedMaskData =
+      mode === "brush"
+        ? wmMaskCtx.getImageData(0, 0, wmMaskCanvas.width, wmMaskCanvas.height).data
+        : null;
+
+    const total = wmPdfDoc.numPages;
+    for (let i = 1; i <= total; i++) {
+      setStatus(`Processando página ${i} de ${total}...`);
+      const page = await wmPdfDoc.getPage(i);
+      const origVp = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: 1.8 });
+
+      const c = document.createElement("canvas");
+      c.width = Math.ceil(vp.width);
+      c.height = Math.ceil(vp.height);
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+      if (applyAll || i === wmPdfPageNum) {
+        if (mode === "threshold") {
+          applyLightColorRemoval(ctx, c.width, c.height, threshold);
+        } else if (savedMaskData && c.width === wmMaskCanvas.width && c.height === wmMaskCanvas.height) {
+          applyMaskInpainting(ctx, c.width, c.height, savedMaskData);
+        }
+      }
+
+      const jpgBlob = await new Promise((resolve) => c.toBlob(resolve, "image/jpeg", 0.92));
+      const jpg = await outDoc.embedJpg(await jpgBlob.arrayBuffer());
+      const outPage = outDoc.addPage([origVp.width, origVp.height]);
+      outPage.drawImage(jpg, { x: 0, y: 0, width: origVp.width, height: origVp.height });
+    }
+
+    const outBytes = await outDoc.save({ useObjectStreams: true });
+    downloadBlob(new Blob([outBytes], { type: "application/pdf" }), `${wmFileNameBase}-sem-marca.pdf`);
+    setStatus(`PDF limpo gerado com ${total} página(s)!`, "ok");
+  } catch (err) {
+    setStatus(`Erro ao exportar PDF: ${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 // ======================================================
