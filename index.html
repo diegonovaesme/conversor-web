@@ -845,14 +845,42 @@
       <button class="convert-btn" id="btnImgToPdf">Gerar PDF</button>
     </section>
 
-    <!-- 7) Remover Marca d'água -->
+        <!-- 7) Remover Marca d'água (Imagem e PDF) -->
     <section id="panel-watermark" class="panel">
       <div class="drop-area" data-input="wmInput">
         <div class="drop-icon">✨</div>
-        <div class="drop-title">Arraste uma imagem aqui ou clique para selecionar</div>
-        <div class="drop-hint">Pinte sobre a marca d'água, texto ou logo para reconstruir a área</div>
+        <div class="drop-title">Arraste uma imagem ou PDF aqui ou clique para selecionar</div>
+        <div class="drop-hint">Imagens (PNG/JPG/WebP) ou PDFs com marcas d'água como "SEM VALOR DE CERTIDÃO"</div>
         <div class="file-pill" id="wmFileName"></div>
-        <input type="file" id="wmInput" accept="image/*" />
+        <input type="file" id="wmInput" accept="image/*,application/pdf" />
+      </div>
+
+      <!-- Controles exclusivos para PDF -->
+      <div id="wmPdfControls" style="display:none; margin-bottom:14px;">
+        <div class="grid-2">
+          <div class="field">
+            <label for="wmPdfMode">Modo de remoção no PDF</label>
+            <select id="wmPdfMode">
+              <option value="threshold" selected>Automático por cor clara (ideal para marca d'água cinza/diagonal)</option>
+              <option value="brush">Manual com pincel (aplicar máscara selecionada)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="wmThreshold">Intensidade do filtro (claro → branco): <strong id="wmThresholdVal">195</strong></label>
+            <input type="range" id="wmThreshold" min="120" max="245" value="195" style="width:100%; accent-color:var(--primary);" />
+          </div>
+        </div>
+
+        <label class="check-row">
+          <input type="checkbox" id="wmApplyAllPages" checked />
+          <span>Aplicar limpeza em todas as páginas do PDF</span>
+        </label>
+
+        <div class="wm-toolbar" style="margin-top:8px;">
+          <button type="button" class="wm-btn-sec" id="btnWmPrevPage">◀ Página anterior</button>
+          <span id="wmPageIndicator" style="font-size:0.86rem; color:var(--muted);">Página 1 de 1</span>
+          <button type="button" class="wm-btn-sec" id="btnWmNextPage">Próxima página ▶</button>
+        </div>
       </div>
 
       <div class="wm-toolbar">
@@ -866,12 +894,12 @@
       </div>
 
       <div class="info-note">
-        Dica: para melhores resultados, pinte apenas em cima da marca d'água. Funciona melhor em fundos lisos, céus, paredes ou gradientes.
+        <strong>Dica para PDFs:</strong> marcas d’água como <em>"SEM VALOR DE CERTIDÃO"</em> geralmente são em cinza claro ou coloridas translúcidas. No modo <strong>Automático por cor clara</strong>, ajuste o controle deslizante até a marca d’água sumir mantendo o texto principal legível.
       </div>
 
       <div class="grid-2 btn-row">
-        <button class="convert-btn" id="btnWmApply">Remover área marcada</button>
-        <button class="convert-btn btn-success" id="btnWmDownload">Baixar imagem limpa</button>
+        <button class="convert-btn" id="btnWmApply">Remover marca d'água</button>
+        <button class="convert-btn btn-success" id="btnWmDownload">Baixar arquivo limpo</button>
       </div>
     </section>
 
